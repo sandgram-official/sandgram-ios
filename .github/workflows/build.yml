@@ -1,9 +1,11 @@
 name: macOS
 on:
   workflow_dispatch:
+    inputs:
+      os: { type: choice, options: [macos-15, macos-26], default: macos-15, description: Сервер }
 permissions:
   contents: read
-concurrency: macos
+concurrency: ${{ inputs.os }}
 env:
   # Клиент Telegram для macOS, ветка loom. Обновляем вручную.
   APP: 3ab3a01e
@@ -18,13 +20,16 @@ env:
     /Users/runner/t/packages/WalletEngine/wallet_engineFFI.xcframework
     /Users/runner/t/packages/WalletEngine/Sources/WalletEngineFFI
     /Users/runner/t/third-party/widget-sandbox/packages/nova-engine/NovaEngineFFI.xcframework
+    /Users/runner/t/third-party/widget-sandbox/packages/nova-engine/manifest.sha256
+    /Users/runner/t/third-party/widget-sandbox/packages/nova-engine/BUILD_INFO
+    /Users/runner/t/submodules/telegram-ios/submodules/MTProtoRustEngine/MTProtoEngineFFI.xcframework
     /Users/runner/t/third-party/twidget/litehtml/html5/LiteHTMLParser.xcframework
 defaults:
   run:
     shell: bash
 jobs:
   libs:
-    runs-on: macos-26
+    runs-on: ${{ inputs.os }}
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
@@ -34,8 +39,8 @@ jobs:
       - uses: actions/cache/restore@v4
         with:
           path: ${{ env.LIBS }}
-          key: libs-1-${{ env.APP }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: libs-1-${{ env.APP }}-
+          key: libs-2-${{ inputs.os }}-${{ env.APP }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: libs-2-${{ inputs.os }}-${{ env.APP }}-
       - name: Libraries
         timeout-minutes: 320
         run: bash own/sand/libs.sh
@@ -43,14 +48,14 @@ jobs:
         if: always()
         with:
           path: ${{ env.LIBS }}
-          key: libs-1-${{ env.APP }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: libs-2-${{ inputs.os }}-${{ env.APP }}-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: logs-libs, path: ~/logs, if-no-files-found: ignore, overwrite: true }
 
   app:
     needs: libs
-    runs-on: macos-26
+    runs-on: ${{ inputs.os }}
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
@@ -60,8 +65,8 @@ jobs:
       - uses: actions/cache/restore@v4
         with:
           path: ${{ env.LIBS }}
-          key: libs-1-${{ env.APP }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: libs-1-${{ env.APP }}-
+          key: libs-2-${{ inputs.os }}-${{ env.APP }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: libs-2-${{ inputs.os }}-${{ env.APP }}-
       - name: Libraries
         run: bash own/sand/libs.sh
       - name: Sand
