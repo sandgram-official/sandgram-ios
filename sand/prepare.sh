@@ -1,6 +1,10 @@
 #!/bin/bash
 # Готовит сервер и исходники. Нужны переменные T, APP и IOS.
 set -euo pipefail
+ls -d /Applications/Xcode*.app
+# Xcode 27 этот код не собирает, берём последний 26.
+new=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | grep -vi beta | sort -V | tail -1 || true)
+[ -z "$new" ] || sudo xcode-select -s "$new/Contents/Developer"
 sw_vers; sysctl -n hw.ncpu hw.memsize; xcodebuild -version; df -h / | tail -1
 now=$(cd "$(xcode-select -p)/../.." && pwd -P)
 for x in /Applications/Xcode*.app; do
