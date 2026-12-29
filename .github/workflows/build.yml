@@ -1,36 +1,31 @@
-name: macOS
+name: iOS
 on:
   workflow_dispatch:
     inputs:
-      os: { type: choice, options: [macos-15, macos-26], default: macos-15, description: Сервер }
+      what: { type: choice, options: [all, phone, simulator], default: all, description: Что собрать }
 permissions:
   contents: read
-concurrency: ${{ inputs.os }}
+concurrency: ios-${{ inputs.what }}
 env:
-  # Клиент Telegram для macOS, ветка loom. Обновляем вручную.
-  APP: 3ab3a01e
-  # Открытые исходники движка, ветка loom-macos-pin.
-  IOS: 21b24371dfa974b65acda91691c2acdcbd637d48
+  # Telegram для iOS 13.5, ветка master. Обновляем вручную.
+  IOS: 4334a025cfdfcbf10ed5d98d5f07914797e7c19f
+  XCODE: '27.1'
   T: /Users/runner/t
-  CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+  C: /Users/runner/c
+  N: ${{ github.run_number }}
   GIT_LFS_SKIP_SMUDGE: '1'
-  TELEGRAM_CACHE_ROOT: /Users/runner/c
-  LIBS: |
-    /Users/runner/t/core-xprojects/*/build
-    /Users/runner/t/packages/WalletEngine/wallet_engineFFI.xcframework
-    /Users/runner/t/packages/WalletEngine/Sources/WalletEngineFFI
-    /Users/runner/t/third-party/widget-sandbox/packages/nova-engine/NovaEngineFFI.xcframework
-    /Users/runner/t/third-party/widget-sandbox/packages/nova-engine/manifest.sha256
-    /Users/runner/t/third-party/widget-sandbox/packages/nova-engine/BUILD_INFO
-    /Users/runner/t/submodules/telegram-ios/submodules/MTProtoRustEngine/MTProtoEngineFFI.xcframework
-    /Users/runner/t/third-party/twidget/litehtml/html5/LiteHTMLParser.xcframework
 defaults:
   run:
     shell: bash
 jobs:
-  libs:
-    runs-on: ${{ inputs.os }}
-    timeout-minutes: 350
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: ${{ fromJSON(inputs.what == 'all' && '["simulator","phone"]' || format('["{0}"]', inputs.what)) }}
+    name: ${{ matrix.kind }}
+    runs-on: xcode-27
+    timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
         with: { path: own, persist-credentials: false }
@@ -38,82 +33,37 @@ jobs:
         run: bash own/sand/prepare.sh
       - uses: actions/cache/restore@v4
         with:
-          path: ${{ env.LIBS }}
-          key: libs-2-${{ inputs.os }}-${{ env.APP }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: libs-2-${{ inputs.os }}-${{ env.APP }}-
-      - name: Libraries
-        timeout-minutes: 320
-        run: bash own/sand/libs.sh
+          path: ${{ env.C }}
+          key: ios-1-${{ matrix.kind }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ios-1-${{ matrix.kind }}-
+      - name: Sand
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+        run: python3 own/sand/apply.py "$T"
+      - name: Certificate
+        run: bash own/sand/sign.sh
+      - name: Build
+        timeout-minutes: 300
+        run: bash own/sand/build.sh ${{ matrix.kind == 'phone' && 'release_arm64' || 'debug_sim_arm64' }}
       - uses: actions/cache/save@v4
         if: always()
         with:
-          path: ${{ env.LIBS }}
-          key: libs-2-${{ inputs.os }}-${{ env.APP }}-${{ github.run_id }}-${{ github.run_attempt }}
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: logs-libs, path: ~/logs, if-no-files-found: ignore, overwrite: true }
-
-  app:
-    needs: libs
-    runs-on: ${{ inputs.os }}
-    timeout-minutes: 350
-    steps:
-      - uses: actions/checkout@v4
-        with: { path: own, persist-credentials: false }
-      - name: Sources
-        run: bash own/sand/prepare.sh
-      - uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.LIBS }}
-          key: libs-2-${{ inputs.os }}-${{ env.APP }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: libs-2-${{ inputs.os }}-${{ env.APP }}-
-      - name: Libraries
-        run: bash own/sand/libs.sh
-      - name: Sand
-        env:
-          NEED_API: '1'
-          TG_API_ID: ${{ secrets.TG_API_ID }}
-          TG_API_HASH: ${{ secrets.TG_API_HASH }}
-        run: |
-          python3 -m venv ~/v
-          ~/v/bin/pip -q install numpy==2.3.5 pillow==12.0.0 opencv-python-headless==4.12.0.88 || ~/v/bin/pip -q install numpy pillow opencv-python-headless
-          ~/v/bin/python own/sand/apply.py "$T" --icon
-      - name: App
-        run: |
-          cd "$T"
-          mkdir -p ~/logs
-          set +e
-          xcodebuild install -workspace Telegram-Mac.xcworkspace -scheme Release -configuration Release \
-            -destination generic/platform=macOS -xcconfig buildbox/swift-optimization.xcconfig \
-            -derivedDataPath ~/dd -skipPackagePluginValidation -skipMacroValidation \
-            DSTROOT="$HOME/out" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO COMPILER_INDEX_STORE_ENABLE=NO DEBUG_INFORMATION_FORMAT=dwarf \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= \
-            'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) STABLE' > ~/logs/app.log 2>&1
-          code=$?
-          grep -E -A3 '(^|: )(fatal )?error: |^ld: [^w]|^Undefined symbols' ~/logs/app.log | head -120
-          tail -15 ~/logs/app.log; df -h / | tail -1
-          exit $code
-      - name: Sign
-        run: |
-          mkdir -p ~/ready
-          ditto ~/out/Applications/Telegram.app ~/ready/Sandgram.app
-          bash own/sand/sign.sh ~/ready/Sandgram.app "$T"
-          cd ~/ready && ditto -c -k --keepParent Sandgram.app Sandgram-macOS.zip
-          du -sh Sandgram.app Sandgram-macOS.zip; lipo -archs Sandgram.app/Contents/MacOS/Telegram
-      - uses: actions/upload-artifact@v4
-        with: { name: Sandgram-macOS, path: ~/ready/Sandgram-macOS.zip, compression-level: 0, overwrite: true }
+          path: ${{ env.C }}
+          key: ios-1-${{ matrix.kind }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Start
-        continue-on-error: true
-        timeout-minutes: 5
-        run: |
-          mkdir -p ~/shots
-          open ~/ready/Sandgram.app; sleep 40
-          pgrep -lf Sandgram.app | head; screencapture -x ~/shots/start.png
-          cp ~/Library/Logs/DiagnosticReports/*.ips ~/shots/ 2>/dev/null || true
-          ls -la ~/shots "$HOME/Library/Application Support/Sandgram" || true
+        if: matrix.kind == 'simulator'
+        timeout-minutes: 15
+        run: bash own/sand/start.sh
+      - name: File
+        if: matrix.kind == 'phone'
+        run: mkdir ~/out && cp "$T/bazel-bin/Telegram/Telegram.ipa" ~/out/Sandgram.ipa
+      - uses: actions/upload-artifact@v4
+        if: matrix.kind == 'phone'
+        with: { name: Sandgram-iOS, path: ~/out/Sandgram.ipa }
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: pictures, path: ~/shots, if-no-files-found: ignore, overwrite: true }
+        with: { name: 'pictures-${{ matrix.kind }}', path: ~/pictures, if-no-files-found: ignore }
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: logs-app, path: ~/logs, if-no-files-found: ignore, overwrite: true }
+        with: { name: 'logs-${{ matrix.kind }}', path: ~/logs, if-no-files-found: ignore }
