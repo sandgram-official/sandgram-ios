@@ -1,5 +1,7 @@
-"""Draws the Sandgram logo (a planet of sand with a message tail) into Resources/art."""
+"""Draws the Sandgram logo (a planet of sand with a message tail) for the app icon."""
+import json
 import os
+import shutil
 
 import cv2
 import numpy as np
@@ -37,31 +39,16 @@ def draw(small):
     dots(im, c + rx * S, c + ry * S, 110 + 145 * rs.random(len(rx)), (1.8 + 2.4 * rs.random(len(rx))) * q)
     return im
 
-def icon(im, size, margin):
-    inner = max(1, round(size * (1 - 2 * margin)))
-    grains = cv2.convertScaleAbs(cv2.resize(im, (inner, inner), interpolation=cv2.INTER_AREA), alpha=1.25)
-    big = np.zeros((inner * 4, inner * 4), np.uint8)
-    R, end = int(inner * 4 * 0.224), inner * 4
-    cv2.rectangle(big, (R, 0), (end - R, end), 255, -1)
-    cv2.rectangle(big, (0, R), (end, end - R), 255, -1)
-    for x in (R, end - R):
-        for y in (R, end - R):
-            cv2.circle(big, (x, y), R, 255, -1)
-    alpha = cv2.resize(big, (inner, inner), interpolation=cv2.INTER_AREA)
-    gray = np.maximum(grains, 10)
-    tile = Image.fromarray(np.dstack([gray, gray, gray, alpha]), 'RGBA')
-    result = Image.new('RGBA', (size, size))
-    result.paste(tile, ((size - inner) // 2, (size - inner) // 2))
-    return result
-
-def save(art):
-    full, small = draw(False), draw(True)
-    pick = lambda size: full if size > 192 else small
-    for size in (16, 32, 48, 64, 128, 256, 512):
-        icon(pick(size), size, 0.04).save(os.path.join(art, f'icon{size}.png'))
-        icon(pick(size * 2), size * 2, 0.04).save(os.path.join(art, f'icon{size}@2x.png'))
-    icon(full, 256, 0.06).save(os.path.join(art, 'logo_256.png'))
-    icon(full, 256, 0).save(os.path.join(art, 'logo_256_no_margin.png'))
-    sizes = (256, 48, 32, 24, 16)
-    images = [icon(pick(s), s, 0.02) for s in sizes]
-    images[0].save(os.path.join(art, 'icon256.ico'), sizes=[(s, s) for s in sizes], append_images=images[1:])
+def save_ios(folder):
+    """Icon Composer document: white grains on black."""
+    shutil.rmtree(folder)
+    os.makedirs(os.path.join(folder, 'Assets'))
+    grains = cv2.convertScaleAbs(cv2.resize(draw(False), (1024, 1024), interpolation=cv2.INTER_AREA), alpha=1.25)
+    white = np.full_like(grains, 255)
+    Image.fromarray(np.dstack([white, white, white, grains]), 'RGBA').save(os.path.join(folder, 'Assets', 'Sand.png'))
+    layer = {'glass': False, 'image-name': 'Sand.png', 'name': 'Sand'}
+    group = {'layers': [layer], 'shadow': {'kind': 'none', 'opacity': 0}, 'specular': False,
+        'translucency': {'enabled': False, 'value': 0}}
+    document = {'fill': {'solid': 'srgb:0.03922,0.03922,0.03922,1.00000'}, 'groups': [group],
+        'supported-platforms': {'circles': ['watchOS'], 'squares': 'shared'}}
+    json.dump(document, open(os.path.join(folder, 'icon.json'), 'w'), indent=2)
