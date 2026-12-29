@@ -1,145 +1,114 @@
-name: Windows
+name: macOS
 on:
   workflow_dispatch:
 permissions:
   contents: read
-concurrency: windows
+concurrency: macos
 env:
-  # Клиент Telegram на Loom, ветка loom. Обновляем вручную.
+  # Клиент Telegram для macOS, ветка loom. Обновляем вручную.
   APP: 3ab3a01e
   # Открытые исходники движка, ветка loom-macos-pin.
   IOS: 21b24371dfa974b65acda91691c2acdcbd637d48
-  SWIFT: 6.4.4
-  T: C:\t
-  PYTHONUTF8: '1'
+  T: /Users/runner/t
+  CMAKE_POLICY_VERSION_MINIMUM: '3.5'
   GIT_LFS_SKIP_SMUDGE: '1'
+  TELEGRAM_CACHE_ROOT: /Users/runner/c
+  LIBS: |
+    /Users/runner/t/core-xprojects/*/build
+    /Users/runner/t/packages/WalletEngine/wallet_engineFFI.xcframework
+    /Users/runner/t/packages/WalletEngine/Sources/WalletEngineFFI
+    /Users/runner/t/third-party/widget-sandbox/packages/nova-engine/NovaEngineFFI.xcframework
+    /Users/runner/t/third-party/twidget/litehtml/html5/LiteHTMLParser.xcframework
 defaults:
   run:
-    shell: pwsh
+    shell: bash
 jobs:
-  build:
-    runs-on: windows-2025
+  libs:
+    runs-on: macos-26
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
         with: { path: own, persist-credentials: false }
-
-      - name: Tools
-        run: |
-          'C:\Android','C:\ghcup','C:\hostedtoolcache\windows\CodeQL','C:\Program Files\dotnet','C:\Miniconda','C:\tools\php' | ForEach-Object { if (Test-Path $_) { Remove-Item $_ -Recurse -Force -ErrorAction SilentlyContinue } }
-          git config --global core.longpaths true
-          git config --global core.symlinks true
-          git config --global core.autocrlf false
-          git config --global url."https://github.com/".insteadOf "git@github.com:"
-          choco install make nasm -y --no-progress | Select-Object -Last 3
-          'C:\Program Files\NASM' | Out-File $env:GITHUB_PATH -Append
-          pip install meson==1.9.1
-          rustup toolchain install stable --profile minimal
-          rustup default stable
-          cargo --version; cmake --version; ninja --version; make --version
-          Get-PSDrive C
-
-      - name: Swift
-        run: |
-          $f = "$env:RUNNER_TEMP\swift.exe"
-          curl.exe -sSfL --retry 4 -o $f "https://download.swift.org/swift-$env:SWIFT-release/windows10/swift-$env:SWIFT-RELEASE/swift-$env:SWIFT-RELEASE-windows10.exe"
-          $s = Get-AuthenticodeSignature $f
-          "$($s.Status) $($s.SignerCertificate.Subject)"; (Get-FileHash $f).Hash
-          if ($s.Status -ne 'Valid') { throw 'Swift installer signature' }
-          $p = Start-Process $f -Wait -PassThru -ArgumentList '/quiet','/norestart','OptionsInstallAssertsToolchain=0','OptionsInstallNoAssertsToolchain=1'
-          "exit $($p.ExitCode)"
-          if ($p.ExitCode -notin 0,3010) { throw 'Swift installer' }
-          foreach ($scope in 'Machine','User') {
-            [Environment]::GetEnvironmentVariable('Path',$scope) -split ';' | Where-Object { $_ -match 'Swift' } | Tee-Object -Append -FilePath $env:GITHUB_PATH
-            $sdk = [Environment]::GetEnvironmentVariable('SDKROOT',$scope)
-            if ($sdk) { "SDKROOT=$sdk" | Tee-Object -Append -FilePath $env:GITHUB_ENV }
-          }
-
       - name: Sources
-        run: |
-          $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
-          swift --version
-          git clone -q --filter=blob:none --single-branch --branch loom https://github.com/TelegramMessenger/telegram-macos.git $env:T
-          Set-Location $env:T
-          git checkout -q $env:APP
-          git log -1 --format='%H %cd %s'
-          git submodule update --init --depth 1 -- packages/Loom third-party/widget-sandbox submodules/tlottie submodules/tinyasr submodules/libprisma submodules/tgcalls
-          git submodule update --init --recursive --depth 1 -- submodules/tg_owt
-          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
-          git -C submodules/telegram-ios checkout -q $env:IOS
-          git -C submodules/telegram-ios submodule update --init -- third-party/mtproto-engine third-party/td/td
-          Get-PSDrive C
-
+        run: bash own/sand/prepare.sh
       - uses: actions/cache/restore@v4
-        id: calls
-        with: { path: 'C:\t\core-xprojects\calls\build', key: 'calls-1-${{ env.APP }}' }
-      - uses: actions/cache/restore@v4
-        id: ffmpeg
-        with: { path: 'C:\t\core-xprojects\ffmpeg\build', key: 'ffmpeg-1-${{ env.APP }}' }
-      - uses: actions/cache/restore@v4
-        id: engine
-        with: { path: 'C:\e', key: 'engine-1-${{ env.APP }}-${{ env.IOS }}' }
-
-      - name: FFmpeg
-        if: steps.ffmpeg.outputs.cache-hit != 'true'
-        run: |
-          Set-Location $env:T
-          python -B core-xprojects/ffmpeg/ffmpeg_windows.py core-xprojects/ffmpeg/build/x64 --jobs 4
-          exit $LASTEXITCODE
+        with:
+          path: ${{ env.LIBS }}
+          key: libs-1-${{ env.APP }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: libs-1-${{ env.APP }}-
+      - name: Libraries
+        timeout-minutes: 320
+        run: bash own/sand/libs.sh
       - uses: actions/cache/save@v4
-        if: steps.ffmpeg.outputs.cache-hit != 'true'
-        with: { path: 'C:\t\core-xprojects\ffmpeg\build', key: 'ffmpeg-1-${{ env.APP }}' }
-
-      - name: Engine
-        if: steps.engine.outputs.cache-hit != 'true'
-        run: |
-          Set-Location $env:T
-          python -B tools/engine/stage.py --jobs 4 C:\e
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Remove-Item C:\e\cache\lean-* -Recurse -Force -ErrorAction SilentlyContinue
-      - uses: actions/cache/save@v4
-        if: steps.engine.outputs.cache-hit != 'true'
-        with: { path: 'C:\e', key: 'engine-1-${{ env.APP }}-${{ env.IOS }}' }
-
-      - name: Calls
-        if: steps.calls.outputs.cache-hit != 'true'
-        run: |
-          Set-Location $env:T
-          python -B core-xprojects/calls/calls_windows.py core-xprojects/calls/build --jobs 4
-          exit $LASTEXITCODE
-      - uses: actions/cache/save@v4
-        if: steps.calls.outputs.cache-hit != 'true'
-        with: { path: 'C:\t\core-xprojects\calls\build', key: 'calls-1-${{ env.APP }}' }
-
-      - name: Sand
-        run: python -B own/sand/apply.py $env:T
-
-      - name: App
-        run: |
-          Set-Location $env:T
-          Get-PSDrive C
-          $env:TELEGRAM_ENGINE = 'C:\e'
-          python -B tools/package-app/package.py --tree packages/TelegramHost --jobs 4 C:\o\Sandgram-Loom
-          exit $LASTEXITCODE
-
-      - name: Pictures
-        if: success()
-        continue-on-error: true
-        timeout-minutes: 10
-        run: |
-          New-Item -ItemType Directory C:\s, C:\s\files -Force | Out-Null
-          $env:TG_OFFLINE_SEED_MESSAGES = '1'
-          $n = 0
-          foreach ($a in @('--night'), @('--night','--open','chat.screen','--peer','7770002'), @('--day','--open','chat.screen','--peer','7770002'), @('--night','--open','settings.general')) {
-            $n++
-            $p = Start-Process 'C:\o\Sandgram-Loom\Telegram.exe' -PassThru -RedirectStandardError "C:\s\$n.txt" -ArgumentList (@('--root',"C:\r$n",'--sample','C:\s\files','--size','1100x720','--wait','12','--shot',"C:\s\$n.png") + $a)
-            if (-not $p.WaitForExit(90000)) { $p.Kill(); "$n stopped" }
-            "$n exit $($p.ExitCode)"; Get-Content "C:\s\$n.txt" -Tail 12
-          }
-          Get-ChildItem C:\s
-
+        if: always()
+        with:
+          path: ${{ env.LIBS }}
+          key: libs-1-${{ env.APP }}-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: pictures, path: 'C:\s', if-no-files-found: ignore }
+        with: { name: logs-libs, path: ~/logs, if-no-files-found: ignore, overwrite: true }
+
+  app:
+    needs: libs
+    runs-on: macos-26
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: own, persist-credentials: false }
+      - name: Sources
+        run: bash own/sand/prepare.sh
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.LIBS }}
+          key: libs-1-${{ env.APP }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: libs-1-${{ env.APP }}-
+      - name: Libraries
+        run: bash own/sand/libs.sh
+      - name: Sand
+        env:
+          NEED_API: '1'
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+        run: |
+          python3 -m venv ~/v
+          ~/v/bin/pip -q install numpy==2.3.5 pillow==12.0.0 opencv-python-headless==4.12.0.88 || ~/v/bin/pip -q install numpy pillow opencv-python-headless
+          ~/v/bin/python own/sand/apply.py "$T" --icon
+      - name: App
+        run: |
+          cd "$T"
+          mkdir -p ~/logs
+          set +e
+          xcodebuild install -workspace Telegram-Mac.xcworkspace -scheme Release -configuration Release \
+            -destination generic/platform=macOS -xcconfig buildbox/swift-optimization.xcconfig \
+            -derivedDataPath ~/dd -skipPackagePluginValidation -skipMacroValidation \
+            DSTROOT="$HOME/out" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO COMPILER_INDEX_STORE_ENABLE=NO DEBUG_INFORMATION_FORMAT=dwarf \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= \
+            'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) STABLE' > ~/logs/app.log 2>&1
+          code=$?
+          grep -E -A3 '(^|: )(fatal )?error: |^ld: [^w]|^Undefined symbols' ~/logs/app.log | head -120
+          tail -15 ~/logs/app.log; df -h / | tail -1
+          exit $code
+      - name: Sign
+        run: |
+          mkdir -p ~/ready
+          ditto ~/out/Applications/Telegram.app ~/ready/Sandgram.app
+          bash own/sand/sign.sh ~/ready/Sandgram.app "$T"
+          cd ~/ready && ditto -c -k --keepParent Sandgram.app Sandgram-macOS.zip
+          du -sh Sandgram.app Sandgram-macOS.zip; lipo -archs Sandgram.app/Contents/MacOS/Telegram
       - uses: actions/upload-artifact@v4
-        with: { name: Sandgram-Loom, path: 'C:\o\Sandgram-Loom.zip', compression-level: 0 }
+        with: { name: Sandgram-macOS, path: ~/ready/Sandgram-macOS.zip, compression-level: 0, overwrite: true }
+      - name: Start
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          mkdir -p ~/shots
+          open ~/ready/Sandgram.app; sleep 40
+          pgrep -lf Sandgram.app | head; screencapture -x ~/shots/start.png
+          cp ~/Library/Logs/DiagnosticReports/*.ips ~/shots/ 2>/dev/null || true
+          ls -la ~/shots "$HOME/Library/Application Support/Sandgram" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: pictures, path: ~/shots, if-no-files-found: ignore, overwrite: true }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: logs-app, path: ~/logs, if-no-files-found: ignore, overwrite: true }
